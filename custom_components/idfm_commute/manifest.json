@@ -1,0 +1,13 @@
+{
+  "domain": "idfm_commute",
+  "name": "IDFM Commute",
+  "codeowners": [
+    "@robindel"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/robindel/ha-idfm-commute",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/robindel/ha-idfm-commute/issues",
+  "requirements": [],
+  "version": "0.1.4"
+}

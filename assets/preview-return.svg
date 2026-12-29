@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 265" width="980" height="265">
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  </style>
+  <rect width="980" height="265" rx="16" fill="#0d1117"/>
+
+  <!-- Card 1 (LEFT): Return Train -->
+  <g transform="translate(18, 18)">
+    <rect width="304" height="228" rx="14" fill="#161b22" stroke="#2f4b7c"/>
+    <text x="16" y="34" fill="#e6edf3" font-size="16" font-weight="700">Retour · Gare Principale</text>
+    <rect x="240" y="18" width="48" height="20" rx="10" fill="#1c222b" stroke="#2a323d"/>
+    <text x="264" y="32" fill="#8b949e" font-size="10" font-weight="700" text-anchor="middle">TRAIN</text>
+    <line x1="16" y1="48" x2="288" y2="48" stroke="#2a323d"/>
+
+    <g transform="translate(14, 60)">
+      <rect width="276" height="68" rx="9" fill="#1c222b"/>
+      <rect width="3" height="68" rx="1.5" fill="#a78bfa"/>
+      <rect x="12" y="18" width="42" height="28" rx="6" fill="#7c3aed"/>
+      <text x="33" y="37" fill="#ffffff" font-size="13" font-weight="800" text-anchor="middle">S</text>
+      <text x="64" y="26" fill="#e6edf3" font-size="13" font-weight="600">Gare Centrale</text>
+      <text x="264" y="28" fill="#e6edf3" font-size="15" font-weight="800" text-anchor="end">35 min</text>
+      <text x="264" y="48" fill="#8b949e" font-size="11" text-anchor="end">20:35 → 21:38</text>
+    </g>
+
+    <g transform="translate(14, 138)">
+      <rect width="276" height="68" rx="9" fill="#1c222b"/>
+      <rect width="3" height="68" rx="1.5" fill="#38bdf8"/>
+      <rect x="12" y="18" width="42" height="28" rx="6" fill="#0284c7"/>
+      <text x="33" y="37" fill="#ffffff" font-size="13" font-weight="800" text-anchor="middle">F</text>
+      <text x="64" y="26" fill="#e6edf3" font-size="13" font-weight="600">Terminus Sud</text>
+      <text x="264" y="28" fill="#e6edf3" font-size="15" font-weight="800" text-anchor="end">1h05</text>
+      <text x="264" y="48" fill="#8b949e" font-size="11" text-anchor="end">21:05 → 21:36</text>
+    </g>
+  </g>
+
+  <!-- Card 2: Return Bus Stop Alpha -->
+  <g transform="translate(340, 18)">
+    <rect width="302" height="228" rx="14" fill="#161b22" stroke="#2a323d"/>
+    <text x="16" y="34" fill="#e6edf3" font-size="16" font-weight="700">Retour · Arrêt Alpha</text>
+    <rect x="248" y="18" width="38" height="20" rx="10" fill="#1c222b" stroke="#2a323d"/>
+    <text x="267" y="32" fill="#8b949e" font-size="10" font-weight="700" text-anchor="middle">BUS</text>
+    <line x1="16" y1="48" x2="286" y2="48" stroke="#2a323d"/>
+
+    <g transform="translate(14, 60)">
+      <rect width="274" height="68" rx="9" fill="#172838" stroke="#0284c7" stroke-opacity="0.7"/>
+      <rect width="4" height="68" rx="2" fill="#38bdf8"/>
+      <rect x="12" y="18" width="42" height="28" rx="6" fill="#ff5a00"/>
+      <text x="33" y="37" fill="#000000" font-size="13" font-weight="800" text-anchor="middle">204</text>
+      <text x="64" y="26" fill="#e6edf3" font-size="13" font-weight="600">Arrêt Alpha</text>
+      <rect x="64" y="35" width="74" height="19" rx="5" fill="#0c3c5c" stroke="#38bdf8" stroke-opacity="0.5"/>
+      <text x="101" y="48" fill="#7dd3fc" font-size="10" font-weight="700" text-anchor="middle">🚆 21:36 · 13m</text>
+      <rect x="143" y="35" width="72" height="19" rx="5" fill="#2e1a47" stroke="#8b5cf6" stroke-opacity="0.6"/>
+      <text x="179" y="48" fill="#ddd6fe" font-size="10" font-weight="700" text-anchor="middle">🚆 21:38 · 11m</text>
+      <text x="262" y="28" fill="#e6edf3" font-size="15" font-weight="800" text-anchor="end">1h49</text>
+      <text x="262" y="48" fill="#8b949e" font-size="11" text-anchor="end">21:49 → 21:58</text>
+    </g>
+
+    <g transform="translate(14, 138)">
+      <rect width="274" height="68" rx="9" fill="#262119" stroke="#f59e0b"/>
+      <rect x="12" y="18" width="42" height="28" rx="6" fill="#ff5a00"/>
+      <text x="33" y="37" fill="#000000" font-size="13" font-weight="800" text-anchor="middle">204</text>
+      <text x="64" y="26" fill="#e6edf3" font-size="13" font-weight="600">Arrêt Alpha</text>
+      <rect x="64" y="35" width="54" height="19" rx="5" fill="#27303d"/>
+      <text x="91" y="48" fill="#cbd5e1" font-size="10" font-weight="600" text-anchor="middle">🏠 22:34</text>
+      <rect x="123" y="35" width="58" height="19" rx="4" fill="#f59e0b"/>
+      <text x="152" y="48" fill="#111827" font-size="10" font-weight="800" text-anchor="middle">DERNIER</text>
+      <text x="262" y="28" fill="#e6edf3" font-size="15" font-weight="800" text-anchor="end">2h20</text>
+      <text x="262" y="48" fill="#8b949e" font-size="11" text-anchor="end">22:20 → 22:29</text>
+    </g>
+  </g>
+
+  <!-- Card 3: Return Bus Stop Beta -->
+  <g transform="translate(660, 18)">
+    <rect width="302" height="228" rx="14" fill="#161b22" stroke="#2a323d"/>
+    <text x="16" y="34" fill="#e6edf3" font-size="16" font-weight="700">Retour · Arrêt Beta</text>
+    <rect x="248" y="18" width="38" height="20" rx="10" fill="#1c222b" stroke="#2a323d"/>
+    <text x="267" y="32" fill="#8b949e" font-size="10" font-weight="700" text-anchor="middle">BUS</text>
+    <line x1="16" y1="48" x2="286" y2="48" stroke="#2a323d"/>
+
+    <g transform="translate(14, 60)">
+      <rect width="274" height="68" rx="9" fill="#172838" stroke="#0284c7" stroke-opacity="0.7"/>
+      <rect width="4" height="68" rx="2" fill="#38bdf8"/>
+      <rect x="12" y="18" width="42" height="28" rx="6" fill="#10b981"/>
+      <text x="33" y="37" fill="#042f2e" font-size="13" font-weight="800" text-anchor="middle">312</text>
+      <text x="64" y="26" fill="#e6edf3" font-size="13" font-weight="600">Arrêt Beta</text>
+      <rect x="64" y="35" width="70" height="19" rx="5" fill="#0c3c5c" stroke="#38bdf8" stroke-opacity="0.5"/>
+      <text x="99" y="48" fill="#fde68a" font-size="10" font-weight="700" text-anchor="middle">🚆 21:36 · 4m</text>
+      <rect x="139" y="35" width="54" height="19" rx="5" fill="#27303d"/>
+      <text x="166" y="48" fill="#cbd5e1" font-size="10" font-weight="600" text-anchor="middle">🏠 21:55</text>
+      <text x="262" y="28" fill="#e6edf3" font-size="15" font-weight="800" text-anchor="end">1h40</text>
+      <text x="262" y="48" fill="#8b949e" font-size="11" text-anchor="end">21:40 → 21:49</text>
+    </g>
+  </g>
+</svg>

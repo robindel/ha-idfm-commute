@@ -1,0 +1,53 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "IDFM Commute — API & Discovery",
+        "description": "Uses your Home Assistant home coordinates to discover nearby IDFM bus stops and rail stations.",
+        "data": {
+          "api_key": "IDFM PRIM API Key",
+          "search_radius_m": "Bus stop search radius around home",
+          "destination_query": "Destination rail station"
+        }
+      },
+      "stops": {
+        "title": "Select your nearby stops",
+        "description": "Pick the bus stops near home and your departure rail station.",
+        "data": {
+          "bus_stops": "Nearby bus stops",
+          "rail_station": "Departure rail station"
+        }
+      },
+      "destination": {
+        "title": "Destination & connections",
+        "description": "Choose your destination station and train-bus transfer window.",
+        "data": {
+          "destination_station": "Destination station",
+          "enable_return": "Also create return trip sensors (Retour)",
+          "create_zones": "Create Home Assistant zones at selected stops",
+          "zone_radius_m": "Bus stop zone radius (m)",
+          "min_transfer_minutes": "Minimum transfer time (min)",
+          "max_transfer_minutes": "Maximum transfer time (min)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid IDFM PRIM API key.",
+      "cannot_connect": "Could not reach IDFM Open Data / PRIM.",
+      "no_stops_found": "No IDFM stops found near your Home Assistant home location.",
+      "unknown": "Unexpected error."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "IDFM Commute Options",
+        "data": {
+          "enable_return": "Enable return trip sensors (Retour)",
+          "min_transfer_minutes": "Minimum transfer time (min)",
+          "max_transfer_minutes": "Maximum transfer time (min)"
+        }
+      }
+    }
+  }
+}

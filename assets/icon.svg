@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b2545"/>
+      <stop offset="55%" stop-color="#0055a4"/>
+      <stop offset="100%" stop-color="#00a896"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#5eead4"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="3"/>
+  <!-- Connection arc -->
+  <path d="M 68 186 Q 128 216 188 186" fill="none" stroke="url(#arc)" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="68" cy="186" r="7" fill="#38bdf8"/>
+  <circle cx="188" cy="186" r="7" fill="#5eead4"/>
+  <!-- Bus (left) -->
+  <g transform="translate(46, 62)">
+    <rect x="0" y="0" width="66" height="92" rx="14" fill="#ffffff"/>
+    <rect x="8" y="14" width="50" height="36" rx="6" fill="#0b2545"/>
+    <circle cx="18" cy="70" r="6" fill="#0055a4"/>
+    <circle cx="48" cy="70" r="6" fill="#0055a4"/>
+    <rect x="10" y="92" width="12" height="10" rx="4" fill="#ffffff"/>
+    <rect x="44" y="92" width="12" height="10" rx="4" fill="#ffffff"/>
+  </g>
+  <!-- Train (right) -->
+  <g transform="translate(144, 54)">
+    <rect x="0" y="0" width="66" height="100" rx="22" fill="#ffffff"/>
+    <rect x="10" y="18" width="46" height="36" rx="8" fill="#0b2545"/>
+    <rect x="20" y="7" width="26" height="5" rx="2.5" fill="#00a896"/>
+    <circle cx="18" cy="76" r="6" fill="#00a896"/>
+    <circle cx="48" cy="76" r="6" fill="#00a896"/>
+    <path d="M 14 100 L 6 112 M 52 100 L 60 112" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,110 @@
+"""Unit tests for IDFM SIRI Lite & Navitia parsers (no network required)."""
+
+import sys
+from pathlib import Path
+import types
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "custom_components"))
+if "aiohttp" not in sys.modules:
+    aiohttp_stub = types.ModuleType("aiohttp")
+    aiohttp_stub.ClientSession = object
+    aiohttp_stub.ClientResponse = object
+    aiohttp_stub.ClientTimeout = lambda **kw: kw
+    sys.modules["aiohttp"] = aiohttp_stub
+
+pkg = types.ModuleType("idfm_commute")
+pkg.__path__ = [str(ROOT / "custom_components" / "idfm_commute")]
+sys.modules["idfm_commute"] = pkg
+
+from idfm_commute import api  # noqa: E402
+
+
+class TestApiParsers(unittest.TestCase):
+    def test_haversine_distance_and_walk_fallback(self) -> None:
+        # Paris Hôtel de Ville -> Gare de Lyon (~2.1 km)
+        d = api.haversine_m(48.8566, 2.3522, 48.8443, 2.3744)
+        self.assertTrue(1900 <= d <= 2300)
+        # 400m straight line * 1.25 / 80 m/min ≈ 6 min
+        self.assertEqual(api.estimate_walk_minutes_fallback(400), 6)
+        self.assertEqual(api.estimate_walk_minutes_fallback(0), 1)
+
+    def test_parse_siri_stop_monitoring_train(self) -> None:
+        payload = {
+            "Siri": {
+                "ServiceDelivery": {
+                    "StopMonitoringDelivery": [
+                        {
+                            "MonitoredStopVisit": [
+                                {
+                                    "ItemIdentifier": "t1",
+                                    "MonitoredVehicleJourney": {
+                                        "LineRef": {"value": "STIF:Line::C00042:"},
+                                        "VehicleJourneyName": [{"value": "ABCD"}],
+                                        "DestinationName": [{"value": "Gare Principale"}],
+                                        "MonitoredCall": {
+                                            "AimedDepartureTime": "2026-12-29T18:00:00Z",
+                                            "ExpectedDepartureTime": "2026-12-29T18:04:00Z",
+                                            "DepartureStatus": "onTime",
+                                            "DeparturePlatformName": {"value": "A"},
+                                        },
+                                    },
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+        meta = api.parse_line_metadata_records(
+            {"results": [{"id_line": "C00042", "shortname_line": "F", "colourweb_hexa": "7c3aed", "textcolourweb_hexa": "ffffff"}]}
+        )
+        self.assertEqual(meta["C00042"]["color"], "#7c3aed")
+        visits = api.parse_siri_stop_monitoring(payload, line_meta=meta, mode="train")
+        self.assertEqual(len(visits), 1)
+        self.assertEqual(visits[0]["lineCode"], "F")
+        self.assertEqual(visits[0]["headsign"], "ABCD")
+        self.assertEqual(visits[0]["delayMinutes"], 4)
+        self.assertEqual(visits[0]["status"], "delayed")
+        self.assertEqual(visits[0]["platform"], "A")
+
+    def test_parse_navitia_schedule_bundle(self) -> None:
+        payload = {
+            "stop_schedules": [
+                {
+                    "display_informations": {"code": "101", "direction": "Lycée Nord (Example)", "color": "ff5a00", "text_color": "000000"},
+                    "date_times": [
+                        {"date_time": "20261229T190600"},
+                        {"date_time": "20261229T203500"},
+                    ],
+                }
+            ]
+        }
+        last_map, deps = api.parse_navitia_schedule_bundle(payload)
+        self.assertEqual(len(deps), 2)
+        self.assertIn("101::lycee nord", last_map)
+
+    def test_parse_navitia_direct_journeys(self) -> None:
+        payload = {
+            "journeys": [
+                {
+                    "sections": [
+                        {
+                            "type": "public_transport",
+                            "display_informations": {"code": "S", "commercial_mode": "Train", "direction": "Terminus Sud"},
+                            "departure_date_time": "20261229T210500",
+                            "arrival_date_time": "20261229T213700",
+                        }
+                    ]
+                }
+            ]
+        }
+        trips = api.parse_navitia_direct_journeys(payload)
+        self.assertEqual(len(trips), 1)
+        self.assertEqual(trips[0]["lineCode"], "S")
+        self.assertEqual(trips[0]["durationMinutes"], 32)
+
+
+if __name__ == "__main__":
+    unittest.main()

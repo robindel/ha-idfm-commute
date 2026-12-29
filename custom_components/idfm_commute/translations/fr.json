@@ -1,0 +1,53 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "IDFM Commute — Clé API & découverte",
+        "description": "Utilise les coordonnées de votre domicile Home Assistant pour trouver les arrêts de bus et gares IDFM à proximité.",
+        "data": {
+          "api_key": "Clé API IDFM PRIM",
+          "search_radius_m": "Rayon de recherche des arrêts de bus",
+          "destination_query": "Gare de destination"
+        }
+      },
+      "stops": {
+        "title": "Choisissez vos arrêts proches",
+        "description": "Sélectionnez vos arrêts de bus et votre gare de départ.",
+        "data": {
+          "bus_stops": "Arrêts de bus à proximité",
+          "rail_station": "Gare de départ"
+        }
+      },
+      "destination": {
+        "title": "Destination & correspondances",
+        "description": "Choisissez votre gare d'arrivée et la fenêtre de correspondance train ↔ bus.",
+        "data": {
+          "destination_station": "Gare de destination",
+          "enable_return": "Créer aussi les capteurs Retour",
+          "create_zones": "Créer des zones Home Assistant aux arrêts sélectionnés",
+          "zone_radius_m": "Rayon des zones d'arrêt de bus (m)",
+          "min_transfer_minutes": "Temps de correspondance minimum (min)",
+          "max_transfer_minutes": "Temps de correspondance maximum (min)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Clé API IDFM PRIM invalide.",
+      "cannot_connect": "Impossible de joindre IDFM Open Data / PRIM.",
+      "no_stops_found": "Aucun arrêt IDFM trouvé autour de votre domicile Home Assistant.",
+      "unknown": "Erreur inattendue."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options IDFM Commute",
+        "data": {
+          "enable_return": "Activer les capteurs Retour",
+          "min_transfer_minutes": "Temps de correspondance minimum (min)",
+          "max_transfer_minutes": "Temps de correspondance maximum (min)"
+        }
+      }
+    }
+  }
+}
