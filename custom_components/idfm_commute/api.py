@@ -45,11 +45,35 @@ def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
     return int(round(2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))))
 
 
+MAX_REALISTIC_WALK_MPS = 1.6   # 5.76 km/h ceiling (guards against car/bike router profiles)
+DEFAULT_WALK_MPS = 1.3         # ~4.68 km/h (78 m/min) pedestrian street pace
+
+
 def estimate_walk_minutes_fallback(distance_m: int) -> int:
-    """Estimate street walking minutes from straight-line distance (~4.8 km/h with 1.25x street factor)."""
+    """Estimate street walking minutes from straight-line distance (~4.68 km/h with 1.3x street factor)."""
     if distance_m <= 0:
         return 1
-    return max(1, int(round((distance_m * 1.25) / 80.0)))
+    return max(1, int(round((distance_m * 1.3) / (DEFAULT_WALK_MPS * 60.0))))
+
+
+def compute_walk_minutes_from_route(
+    route_distance_m: float | None,
+    route_duration_s: float | None,
+    straight_distance_m: int,
+) -> int:
+    """Convert a routed footpath distance/duration into realistic pedestrian minutes."""
+    fallback = estimate_walk_minutes_fallback(straight_distance_m)
+    dist_m = float(route_distance_m or 0.0)
+    dur_s = float(route_duration_s or 0.0)
+    if dist_m <= 0 and dur_s <= 0:
+        return fallback
+
+    effective_dist = max(dist_m, float(straight_distance_m))
+    # Guard against car-profile servers (like router.project-osrm.org) returning driving speeds
+    if dur_s <= 0 or (effective_dist > 0 and (effective_dist / dur_s) > MAX_REALISTIC_WALK_MPS):
+        dur_s = effective_dist / DEFAULT_WALK_MPS
+
+    return max(1, int(round(dur_s / 60.0)))
 
 
 def _siri_text(value: Any) -> str:
@@ -721,13 +745,15 @@ class IdfmApiClient:
     async def async_estimate_walk_minutes(
         self, home_lat: float, home_lon: float, stop_lat: float, stop_lon: float
     ) -> int:
-        """Estimate walking minutes via OSRM foot router (0 PRIM quota), with haversine fallback."""
+        """Estimate pedestrian walking minutes via OpenStreetMap FOSSGIS foot router (0 PRIM quota)."""
         dist = haversine_m(home_lat, home_lon, stop_lat, stop_lon)
         fallback = estimate_walk_minutes_fallback(dist)
         if not (home_lat and home_lon and stop_lat and stop_lon):
             return fallback
+        # FOSSGIS 'routed-foot' uses an actual pedestrian footpath graph (~4.5 km/h),
+        # unlike router.project-osrm.org which runs a car profile even on /route/v1/foot/.
         url = (
-            f"https://router.project-osrm.org/route/v1/foot/"
+            f"https://routing.openstreetmap.de/routed-foot/route/v1/driving/"
             f"{home_lon},{home_lat};{stop_lon},{stop_lat}?overview=false"
         )
         try:
@@ -736,8 +762,12 @@ class IdfmApiClient:
                     return fallback
                 data = await res.json()
             routes = data.get("routes") or []
-            if routes and routes[0].get("duration"):
-                return max(1, int(round(float(routes[0]["duration"]) / 60.0)))
+            if routes:
+                return compute_walk_minutes_from_route(
+                    routes[0].get("distance"),
+                    routes[0].get("duration"),
+                    dist,
+                )
         except Exception:
             pass
         return fallback

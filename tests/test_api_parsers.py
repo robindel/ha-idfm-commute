@@ -26,9 +26,13 @@ class TestApiParsers(unittest.TestCase):
         # Paris Hôtel de Ville -> Gare de Lyon (~2.1 km)
         d = api.haversine_m(48.8566, 2.3522, 48.8443, 2.3744)
         self.assertTrue(1900 <= d <= 2300)
-        # 400m straight line * 1.25 / 80 m/min ≈ 6 min
-        self.assertEqual(api.estimate_walk_minutes_fallback(400), 6)
+        # 400m straight line * 1.3 / 78 m/min ≈ 7 min
+        self.assertEqual(api.estimate_walk_minutes_fallback(400), 7)
         self.assertEqual(api.estimate_walk_minutes_fallback(0), 1)
+        # Real pedestrian router: 857.7m in 686.3s (~4.5 km/h) -> 11 min
+        self.assertEqual(api.compute_walk_minutes_from_route(857.7, 686.3, 560), 11)
+        # Guard against car-speed OSRM demo responses (911.4m in 150.6s = 21.8 km/h -> recomputes at ~4.68 km/h = 12 min)
+        self.assertEqual(api.compute_walk_minutes_from_route(911.4, 150.6, 560), 12)
 
     def test_parse_siri_stop_monitoring_train(self) -> None:
         payload = {

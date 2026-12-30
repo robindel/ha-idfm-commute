@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "idfm_commute"
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 PLATFORMS = ["sensor"]
 
 # Endpoints

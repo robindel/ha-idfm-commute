@@ -11,10 +11,13 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .api import IdfmApiClient
 from .connections import merge_logical_bus_stops
 from .const import (
     CARD_URL_PATH,
+    CONF_API_KEY,
     CONF_BUS_STOPS,
     CONF_CREATE_ZONES,
     CONF_RAIL_STATION,
@@ -114,9 +117,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await _async_register_frontend_card(hass)
 
-    # Automatically merge opposite-side street poles on existing config entries
+    # Automatically merge opposite-side street poles and migrate pre-v0.2.2 car-speed walk_minutes
     raw_buses = entry.data.get(CONF_BUS_STOPS) or []
     merged_buses = merge_logical_bus_stops(raw_buses)
+    home_lat = float(hass.config.latitude or 0.0)
+    home_lon = float(hass.config.longitude or 0.0)
+    home_tag = f"{home_lat:.5f},{home_lon:.5f}"
+
+    if home_lat and home_lon and any(b.get("walk_home_coord") != home_tag for b in merged_buses):
+        client = IdfmApiClient(async_get_clientsession(hass), entry.data.get(CONF_API_KEY, ""))
+        recomputed = []
+        for b in merged_buses:
+            if b.get("walk_home_coord") == home_tag and isinstance(b.get("walk_minutes"), int):
+                recomputed.append(b)
+                continue
+            walk = await client.async_estimate_walk_minutes(
+                home_lat, home_lon, float(b.get("lat") or 0.0), float(b.get("lon") or 0.0)
+            )
+            recomputed.append({**b, "walk_minutes": walk, "walk_home_coord": home_tag})
+        merged_buses = recomputed
+
     if merged_buses != raw_buses:
         hass.config_entries.async_update_entry(
             entry,
