@@ -372,6 +372,7 @@ class IdfmApiClient:
         self._raw_schedule_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._journey_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._route_discovery_cache: dict[str, tuple[float, set[str]]] = {}
+        self._opendata_poles_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._in_flight: dict[str, asyncio.Future[Any]] = {}
         self.rate_limits: dict[str, Any] = {
             "siri_remaining": None,
@@ -488,6 +489,165 @@ class IdfmApiClient:
         except Exception:
             pass
         return self._line_meta
+
+    async def _async_query_nearby_bus_arrets(
+        self, lat: float, lon: float, radius_m: int = 350
+    ) -> list[dict[str, Any]]:
+        """Query IDFM Open Data 'arrets' for bus poles near (lat, lon) (0 PRIM quota, 24h cache)."""
+        if not (lat and lon):
+            return []
+        cache_key = f"odarrets::{lat:.5f}::{lon:.5f}::{int(radius_m)}"
+        cached = self._opendata_poles_cache.get(cache_key)
+        if cached and (self._now_ts() - cached[0]) < ROUTE_DISCOVERY_TTL_SECONDS:
+            return cached[1]
+
+        where = f'within_distance(arrgeopoint, geom\'POINT({lon} {lat})\', {int(radius_m)}m) AND arrtype="bus"'
+        url = f"{IDFM_OPENDATA_BASE}/arrets/records?where={quote(where)}&limit=50"
+        try:
+            async with self._session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as res:
+                if res.status != 200:
+                    return cached[1] if cached else []
+                data = await res.json()
+            rows = list(data.get("results") or [])
+            self._opendata_poles_cache[cache_key] = (self._now_ts(), rows)
+            return rows
+        except Exception:
+            return cached[1] if cached else []
+
+    async def async_enrich_bus_stop_poles(
+        self, bus_cfgs: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Ensure each logical bus stop includes all opposite-side physical poles from IDFM Open Data."""
+        enriched: list[dict[str, Any]] = []
+        for cfg in bus_cfgs or []:
+            lat = float(cfg.get("lat") or 0.0)
+            lon = float(cfg.get("lon") or 0.0)
+            target_norm = normalize_text(cfg.get("name"))
+            poles = list(dict.fromkeys([str(p) for p in (cfg.get("pole_ids") or [cfg["id"]]) if p]))
+            zda_id = cfg.get("zda_id")
+
+            if lat and lon and target_norm:
+                rows = await self._async_query_nearby_bus_arrets(lat, lon, 350)
+                for row in rows:
+                    if normalize_text(row.get("arrname")) != target_norm:
+                        continue
+                    arrid = extract_numeric_stop_id(str(row.get("arrid") or ""))
+                    if arrid and arrid not in poles:
+                        poles.append(arrid)
+                    if not zda_id and row.get("zdaid"):
+                        zda_id = str(row["zdaid"]).strip()
+
+            updated = {**cfg, "pole_ids": poles}
+            if zda_id:
+                updated["zda_id"] = zda_id
+            enriched.append(updated)
+        return enriched
+
+    async def async_get_station_bus_schedules(
+        self, rail_cfg: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Fetch full-day bus schedules serving the rail station and its adjacent 'Gare ...' bus terminals."""
+        rail_navitia_area = str(rail_cfg.get("navitia_stop_area_id") or "")
+        rail_lat = float(rail_cfg.get("lat") or 0.0)
+        rail_lon = float(rail_cfg.get("lon") or 0.0)
+
+        combined: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+
+        def _ingest(items: list[dict[str, Any]], allowed_poles: set[str] | None = None) -> None:
+            for d in items:
+                if allowed_poles and d.get("poleId") and str(d["poleId"]) not in allowed_poles:
+                    continue
+                k = f"{d.get('vjId') or d.get('id')}|{d.get('poleId') or ''}|{d.get('expectedTime')}"
+                if k not in seen_keys:
+                    seen_keys.add(k)
+                    combined.append(d)
+
+        if rail_navitia_area:
+            _, area_bus_deps = await self.async_get_schedule_bundle(
+                rail_navitia_area, is_area=True, mode="bus"
+            )
+            _ingest(area_bus_deps)
+
+        # Discover adjacent 'Gare ...' bus terminal poles (e.g. 'Gare Routiere') via free Open Data
+        station_bus_poles: set[str] = set()
+        if rail_lat and rail_lon:
+            rows = await self._async_query_nearby_bus_arrets(rail_lat, rail_lon, 400)
+            gare_poles: set[str] = set()
+            very_close_poles: set[str] = set()
+            for row in rows:
+                arrid = extract_numeric_stop_id(str(row.get("arrid") or ""))
+                if not arrid:
+                    continue
+                name_words = set(normalize_text(row.get("arrname")).split())
+                geo = row.get("arrgeopoint") or {}
+                rlat = float(geo.get("lat") or 0.0)
+                rlon = float(geo.get("lon") or 0.0)
+                dist = haversine_m(rail_lat, rail_lon, rlat, rlon) if (rlat and rlon) else 999
+                if "gare" in name_words:
+                    gare_poles.add(arrid)
+                elif dist <= 180:
+                    very_close_poles.add(arrid)
+            station_bus_poles = gare_poles or very_close_poles
+
+        covered_poles = {str(d.get("poleId")) for d in combined if d.get("poleId")}
+        missing_poles = station_bus_poles - covered_poles
+
+        if rail_lat and rail_lon and (not combined or missing_poles):
+            _, coord_deps = await self.async_get_coord_schedule_bundle(
+                rail_lat, rail_lon, distance_m=400, mode="bus"
+            )
+            _ingest(coord_deps, allowed_poles=station_bus_poles or None)
+
+        combined.sort(key=lambda d: d["expectedTime"])
+        return combined
+
+    async def async_get_coord_schedule_bundle(
+        self,
+        lat: float,
+        lon: float,
+        distance_m: int = 400,
+        mode: str = "bus",
+    ) -> tuple[dict[str, datetime], list[dict[str, Any]]]:
+        """Fetch full-day stop_schedules around coordinates in 1 single 6h-cached Navitia call."""
+        now = datetime.now(timezone.utc)
+        _, service_end, service_date_key = get_service_day_window(
+            now, self._tz_name, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
+        )
+        raw_key = f"sched_coord::{lat:.5f}::{lon:.5f}::{int(distance_m)}::{service_date_key}"
+        cached_raw = self._raw_schedule_cache.get(raw_key)
+        if cached_raw and (self._now_ts() - cached_raw[0]) < BUS_SCHEDULE_TTL_SECONDS:
+            return parse_navitia_schedule_bundle(cached_raw[1], self._tz_name, mode)
+
+        if self._is_blocked("navitia"):
+            if cached_raw:
+                return parse_navitia_schedule_bundle(cached_raw[1], self._tz_name, mode)
+            return ({}, [])
+
+        async def _fetch_raw() -> dict[str, Any] | None:
+            from_dt = format_navitia_datetime(now, self._tz_name)
+            duration_sec = max(3600, int((service_end - now).total_seconds()))
+            coord_str = f"{lon};{lat}"
+            url = (
+                f"{IDFM_PRIM_BASE}/v2/navitia/coords/{quote(coord_str)}/stop_schedules"
+                f"?distance={int(distance_m)}&from_datetime={from_dt}&duration={duration_sec}&items_per_schedule=200"
+            )
+            headers = {"apikey": self._api_key, "Accept": "application/json"}
+            try:
+                async with self._session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=14)) as res:
+                    self._record_rate_limit("navitia", res)
+                    if res.status != 200:
+                        return cached_raw[1] if cached_raw else None
+                    payload = await res.json()
+                self._raw_schedule_cache[raw_key] = (self._now_ts(), payload)
+                return payload
+            except Exception:
+                return cached_raw[1] if cached_raw else None
+
+        payload = await self._coalesce(raw_key, _fetch_raw)
+        if not payload:
+            return ({}, [])
+        return parse_navitia_schedule_bundle(payload, self._tz_name, mode)
 
     async def async_find_nearby_rail_stations(
         self, lat: float, lon: float, radius_m: int = 5000

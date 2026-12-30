@@ -603,6 +603,7 @@ if (!window.customCards.some((c) => c && c.type === 'idfm-commute-card')) {
   window.customCards.push({
     type: 'idfm-commute-card',
     name: 'IDFM Commute',
-    description: 'Tableau Aller/Retour des bus et trains IDFM avec correspondances'
+    description: 'Tableau Aller/Retour des bus et trains IDFM avec correspondances',
+    preview: true
   });
 }

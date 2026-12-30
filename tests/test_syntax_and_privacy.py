@@ -21,7 +21,7 @@ class TestSyntaxAndPrivacy(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             ast.parse(source, filename=str(path))
 
-    def test_all_json_files_valid_and_version_0_2_0(self) -> None:
+    def test_all_json_files_valid_and_version_0_2_1(self) -> None:
         json_files = [
             ROOT / "hacs.json",
             *list((ROOT / "custom_components" / "idfm_commute").rglob("*.json")),
@@ -29,7 +29,7 @@ class TestSyntaxAndPrivacy(unittest.TestCase):
         for path in json_files:
             data = json.loads(path.read_text(encoding="utf-8"))
             if path.name == "manifest.json":
-                self.assertEqual(data["version"], "0.2.0")
+                self.assertEqual(data["version"], "0.2.1")
                 self.assertIn("frontend", data["dependencies"])
                 self.assertIn("http", data["dependencies"])
 

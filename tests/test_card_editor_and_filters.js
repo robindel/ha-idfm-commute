@@ -192,4 +192,55 @@ assert.ok(editor.shadowRoot.innerHTML.includes('data-line-code="312"'));
 assert.ok(editor.shadowRoot.innerHTML.includes('data-line-code="F"'));
 assert.ok(editor.shadowRoot.innerHTML.includes('data-line-code="S"'));
 
+// 5. Return view renders return train on left + return buses with home arrival pill & connection
+mockHass.states['sensor.retour_train'] = {
+  state: 'F 21:05',
+  attributes: {
+    integration: 'idfm_commute',
+    mode: 'train',
+    direction: 'return',
+    friendly_name: 'Retour · Train',
+    lines: ['F'],
+    available_lines: [{ code: 'F', color: '#0284c7', textColor: '#ffffff' }],
+    departures: [
+      {
+        id: 'rt1',
+        lineCode: 'F',
+        destination: 'Gare Centrale',
+        expectedTime: '2026-12-30T21:05:00+01:00',
+        arrivalTime: '2026-12-30T21:36:00+01:00',
+        connectedBusCount: 1,
+        busConnections: [{ stopId: 'return-1', stopName: 'Alpha', lineCode: '204', transferMinutes: 8 }]
+      }
+    ]
+  }
+};
+mockHass.states['sensor.retour_bus_alpha'] = {
+  state: '21:44',
+  attributes: {
+    integration: 'idfm_commute',
+    mode: 'bus',
+    direction: 'return',
+    friendly_name: 'Retour · Bus Alpha',
+    lines: ['204'],
+    available_lines: [{ code: '204', color: '#ff5a00', textColor: '#000000' }],
+    departures: [
+      {
+        id: 'rb1',
+        lineCode: '204',
+        destination: 'Quartier Ouest',
+        expectedTime: '2026-12-30T21:44:00+01:00',
+        arrivalTime: '2026-12-30T21:53:00+01:00',
+        homeArrivalTime: '2026-12-30T21:58:00+01:00',
+        trainConnections: [{ trainId: 'rt1', trainLineCode: 'F', trainArrivalTime: '2026-12-30T21:36:00+01:00', transferMinutes: 8, isTer: true }]
+      }
+    ]
+  }
+};
+card.setConfig({ direction: 'return' });
+assert.ok(card.shadowRoot.innerHTML.includes('Retour · Train'));
+assert.ok(card.shadowRoot.innerHTML.includes('Retour · Bus Alpha'));
+assert.ok(card.shadowRoot.innerHTML.includes('🏠 21:58'));
+assert.ok(card.shadowRoot.innerHTML.indexOf('Retour · Train') < card.shadowRoot.innerHTML.indexOf('Retour · Bus Alpha'));
+
 console.log('JS_CARD_AND_EDITOR_TESTS_OK');

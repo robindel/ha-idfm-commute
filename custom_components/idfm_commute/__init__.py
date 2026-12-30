@@ -30,9 +30,30 @@ from .zones import async_ensure_stop_zones
 _LOGGER = logging.getLogger(__name__)
 
 
+def _get_lovelace_data(hass: HomeAssistant) -> Any:
+    """Retrieve LovelaceData from hass.data across HassKey and legacy string keys."""
+    try:
+        from homeassistant.components.lovelace import LOVELACE_DATA
+
+        data = hass.data.get(LOVELACE_DATA)
+        if data is not None:
+            return data
+    except ImportError:
+        pass
+
+    data = hass.data.get("lovelace")
+    if data is not None:
+        return data
+
+    for key, val in hass.data.items():
+        if getattr(key, "value", None) == "lovelace" or str(key) == "lovelace":
+            return val
+    return None
+
+
 async def _async_sync_lovelace_resource(hass: HomeAssistant, versioned_url: str) -> None:
     """Automatically register or update the bundled card in Lovelace storage resources."""
-    lovelace_data: Any = hass.data.get("lovelace")
+    lovelace_data = _get_lovelace_data(hass)
     if lovelace_data is None:
         return
     resources = getattr(lovelace_data, "resources", None)
@@ -49,43 +70,42 @@ async def _async_sync_lovelace_resource(hass: HomeAssistant, versioned_url: str)
         ]
         if not matching:
             await resources.async_create_item({"res_type": "module", "url": versioned_url})
+            _LOGGER.info("Registered IDFM Commute Lovelace card resource: %s", versioned_url)
         else:
             primary = matching[0]
             if primary.get("url") != versioned_url and hasattr(resources, "async_update_item"):
                 await resources.async_update_item(
                     primary["id"], {"res_type": "module", "url": versioned_url}
                 )
+                _LOGGER.info("Updated IDFM Commute Lovelace card resource to %s", versioned_url)
             if len(matching) > 1 and hasattr(resources, "async_delete_item"):
                 for dup in matching[1:]:
                     if dup.get("id"):
                         await resources.async_delete_item(dup["id"])
     except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Skipping Lovelace storage resource registration: %s", err)
+        _LOGGER.warning("Could not auto-register Lovelace storage resource: %s", err)
 
 
 async def _async_register_frontend_card(hass: HomeAssistant) -> None:
     """Serve and automatically register the bundled Lovelace custom card JS module."""
-    if hass.data[DOMAIN].get("_card_registered"):
-        return
-    card_path = Path(__file__).parent / "frontend" / "idfm-commute-card.js"
-    if not card_path.exists():
-        return
-
     versioned_url = f"{CARD_URL_PATH}?v={VERSION}"
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL_PATH, str(card_path), cache_headers=False)]
-    )
-    add_extra_js_url(hass, versioned_url)
+    if not hass.data[DOMAIN].get("_card_registered"):
+        card_path = Path(__file__).parent / "frontend" / "idfm-commute-card.js"
+        if not card_path.exists():
+            return
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL_PATH, str(card_path), cache_headers=False)]
+        )
+        add_extra_js_url(hass, versioned_url)
+        hass.data[DOMAIN]["_card_registered"] = True
 
-    if hass.data.get("lovelace") is not None:
+    if _get_lovelace_data(hass) is not None:
         await _async_sync_lovelace_resource(hass, versioned_url)
     elif not hass.is_running:
         async def _on_started(_event: Event) -> None:
             await _async_sync_lovelace_resource(hass, versioned_url)
 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
-
-    hass.data[DOMAIN]["_card_registered"] = True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

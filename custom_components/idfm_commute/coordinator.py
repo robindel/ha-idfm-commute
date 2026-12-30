@@ -108,7 +108,7 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Rare fallback: detached station bus terminal without 'Gare' in headsign
         stop_lon = stop_cfg.get("lon")
         stop_lat = stop_cfg.get("lat")
-        coord_uri = f"coord:{stop_lon};{stop_lat}" if (stop_lat and stop_lon) else f"stop_point:IDFM:{pole_ids[0]}"
+        coord_uri = f"{stop_lon};{stop_lat}" if (stop_lat and stop_lon) else f"stop_point:IDFM:{pole_ids[0]}"
         out_hints: set[str] | None = None
         ret_hints: set[str] | None = None
 
@@ -253,11 +253,23 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         default_ride = int(self._opt(CONF_DEFAULT_RIDE_MINUTES, DEFAULT_RIDE_MINUTES))
         enable_return = bool(self._opt(CONF_ENABLE_RETURN, True))
 
-        rail_cfg: dict[str, Any] = self.entry.data.get(CONF_RAIL_STATION) or {}
-        dest_cfg: dict[str, Any] = self.entry.data.get(CONF_DESTINATION_STATION) or {}
-        bus_cfgs: list[dict[str, Any]] = merge_logical_bus_stops(
-            self.entry.data.get(CONF_BUS_STOPS) or []
+        rail_cfg: dict[str, Any] = dict(self.entry.data.get(CONF_RAIL_STATION) or {})
+        dest_cfg: dict[str, Any] = dict(self.entry.data.get(CONF_DESTINATION_STATION) or {})
+        bus_cfgs: list[dict[str, Any]] = await self.client.async_enrich_bus_stop_poles(
+            merge_logical_bus_stops(self.entry.data.get(CONF_BUS_STOPS) or [])
         )
+
+        # Lazily self-heal Navitia stop_area IDs if initial config flow ran during a 429 rate limit
+        if not rail_cfg.get("navitia_stop_area_id"):
+            q_rail = rail_cfg.get("commune") or rail_cfg.get("name") or ""
+            if q_rail:
+                areas = await self.client.async_search_navitia_stop_areas(q_rail)
+                if areas:
+                    rail_cfg["navitia_stop_area_id"] = areas[0]["id"]
+        if not dest_cfg.get("id") and dest_cfg.get("name"):
+            areas = await self.client.async_search_navitia_stop_areas(dest_cfg["name"])
+            if areas:
+                dest_cfg["id"] = areas[0]["id"]
 
         rail_monitoring = rail_cfg.get("monitoring_ref", "")
         rail_navitia_area = rail_cfg.get("navitia_stop_area_id", "")
@@ -265,17 +277,13 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dest_name = dest_cfg.get("name", "")
         dest_filter = [dest_name.split("(")[0].strip().split()[0]] if dest_name else []
 
-        # 1. Shared 6h-cached station stop_schedules (1 HTTP call powers both train last_map and station bus VJ matching)
+        # 1. Station train schedules + station & adjacent 'Gare ...' bus terminal schedules (6h cached)
         train_last_map, station_train_sched_deps = (
             await self.client.async_get_schedule_bundle(rail_navitia_area, is_area=True, mode="train")
             if rail_navitia_area
             else ({}, [])
         )
-        _, station_bus_deps = (
-            await self.client.async_get_schedule_bundle(rail_navitia_area, is_area=True, mode="bus")
-            if rail_navitia_area
-            else ({}, [])
-        )
+        station_bus_deps = await self.client.async_get_station_bus_schedules(rail_cfg)
 
         # 2. Logical bus stops (outbound station-bound + return home-bound)
         outbound_buses: list[dict[str, Any]] = []
@@ -377,9 +385,13 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         # 4. Return trains + bus connection matching
-        if enable_return and dest_navitia_area and rail_navitia_area:
-            ret_journeys = await self.client.async_get_direct_journeys(
-                dest_navitia_area, rail_navitia_area, RETURN_TRAIN_TTL_SECONDS
+        if enable_return:
+            ret_journeys = (
+                await self.client.async_get_direct_journeys(
+                    dest_navitia_area, rail_navitia_area, RETURN_TRAIN_TTL_SECONDS
+                )
+                if (dest_navitia_area and rail_navitia_area)
+                else []
             )
             ret_upcoming = [
                 t
@@ -398,7 +410,7 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     }
 
             return_train = {
-                "id": f"return-{dest_navitia_area}",
+                "id": f"return-{dest_navitia_area or 'dest'}",
                 "name": dest_name or "Gare",
                 "mode": "train",
                 "lines": [v["code"] for v in ret_train_lines.values()],
