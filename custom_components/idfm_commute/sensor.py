@@ -9,11 +9,12 @@ from zoneinfo import ZoneInfo
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .connections import parse_navitia_datetime
+from .connections import merge_logical_bus_stops, parse_navitia_datetime
 from .const import (
     CONF_BUS_STOPS,
     CONF_DESTINATION_STATION,
@@ -41,7 +42,7 @@ async def async_setup_entry(
     coordinator: IdfmCommuteCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SensorEntity] = []
 
-    bus_cfgs = entry.data.get(CONF_BUS_STOPS) or []
+    bus_cfgs = merge_logical_bus_stops(entry.data.get(CONF_BUS_STOPS) or [])
     rail_cfg = entry.data.get(CONF_RAIL_STATION) or {}
     dest_cfg = entry.data.get(CONF_DESTINATION_STATION) or {}
     enable_return = entry.options.get(CONF_ENABLE_RETURN, entry.data.get(CONF_ENABLE_RETURN, True))
@@ -75,6 +76,14 @@ async def async_setup_entry(
             )
 
     entities.append(IdfmQuotaSensor(coordinator, entry.entry_id))
+
+    # Remove orphaned duplicate-pole entities from earlier unmerged setups
+    active_unique_ids = {e.unique_id for e in entities if e.unique_id}
+    registry = er.async_get(hass)
+    for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if reg_entry.unique_id not in active_unique_ids:
+            registry.async_remove(reg_entry.entity_id)
+
     async_add_entities(entities)
 
 
@@ -117,6 +126,8 @@ class IdfmBusSensor(CoordinatorEntity[IdfmCommuteCoordinator], SensorEntity):
             "integration": DOMAIN,
             "mode": "bus",
             "direction": self._direction,
+            "lines": stop.get("lines") or [],
+            "available_lines": stop.get("availableLines") or [],
             "walk_minutes": stop.get("walkMinutes"),
             "latitude": stop.get("lat"),
             "longitude": stop.get("lon"),
@@ -165,6 +176,8 @@ class IdfmTrainSensor(CoordinatorEntity[IdfmCommuteCoordinator], SensorEntity):
             "integration": DOMAIN,
             "mode": "train",
             "direction": self._direction,
+            "lines": st.get("lines") or [],
+            "available_lines": st.get("availableLines") or [],
             "latitude": st.get("lat"),
             "longitude": st.get("lon"),
             "departures": st.get("departures") or [],

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "idfm_commute"
+VERSION = "0.2.0"
 PLATFORMS = ["sensor"]
 
 # Endpoints
@@ -36,6 +37,7 @@ DEFAULT_SERVICE_DAY_CUTOFF_HOUR = 4
 TRAIN_SIRI_TTL_SECONDS = 120          # 2 min (~590 SIRI calls/day max)
 BUS_SCHEDULE_TTL_SECONDS = 21600      # 6 h (single stop_schedules call powers departures + DERNIER)
 TRAIN_JOURNEY_TTL_SECONDS = 7200      # 2 h (outbound train durations)
+ROUTE_DISCOVERY_TTL_SECONDS = 86400   # 24 h (fallback direct bus route discovery)
 RETURN_TRAIN_TTL_SECONDS = 900        # 15 min (~76 Navitia calls/day max)
 OVERNIGHT_MIN_TTL_SECONDS = 900       # 15 min between 00:30 and 05:30 Paris time
 COORDINATOR_UPDATE_SECONDS = 120      # Coordinator tick every 2 min

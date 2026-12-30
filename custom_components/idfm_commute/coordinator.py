@@ -16,7 +16,10 @@ from .connections import (
     annotate_last_departures,
     annotate_outbound_connections,
     annotate_return_connections,
+    build_last_departure_map,
+    classify_bus_stop_directions,
     get_service_day_window,
+    merge_logical_bus_stops,
     normalize_text,
     parse_navitia_datetime,
 )
@@ -71,35 +74,92 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _opt(self, key: str, default: Any) -> Any:
         return self.entry.options.get(key, self.entry.data.get(key, default))
 
-    async def _async_fetch_bus_stop(
-        self, stop_cfg: dict[str, Any], now: datetime
-    ) -> dict[str, Any]:
-        stop_point_id = f"stop_point:IDFM:{stop_cfg['id']}"
-        last_map, all_deps = await self.client.async_get_schedule_bundle(
-            stop_point_id, is_area=False, mode="bus"
+    async def _async_fetch_logical_bus_stop(
+        self,
+        stop_cfg: dict[str, Any],
+        station_bus_deps: list[dict[str, Any]],
+        rail_cfg: dict[str, Any],
+        now: datetime,
+        default_ride: int,
+        enable_return: bool,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Fetch all poles of a logical bus stop and separate station-bound (Aller) vs home-bound (Retour)."""
+        pole_ids = [str(p) for p in (stop_cfg.get("pole_ids") or [stop_cfg["id"]]) if p]
+        pole_departures: list[dict[str, Any]] = []
+        for pid in pole_ids:
+            _, deps = await self.client.async_get_schedule_bundle(
+                f"stop_point:IDFM:{pid}",
+                is_area=False,
+                mode="bus",
+                pole_id_hint=pid,
+            )
+            pole_departures.extend(deps)
+
+        rail_navitia_area = str(rail_cfg.get("navitia_stop_area_id") or "")
+        outbound_full, return_full = classify_bus_stop_directions(
+            stop_cfg,
+            pole_departures,
+            station_bus_deps,
+            rail_cfg,
+            default_ride_minutes=default_ride,
+            tz_name=DEFAULT_TIMEZONE,
         )
+
+        # Rare fallback: detached station bus terminal without 'Gare' in headsign
+        stop_lon = stop_cfg.get("lon")
+        stop_lat = stop_cfg.get("lat")
+        coord_uri = f"coord:{stop_lon};{stop_lat}" if (stop_lat and stop_lon) else f"stop_point:IDFM:{pole_ids[0]}"
+        out_hints: set[str] | None = None
+        ret_hints: set[str] | None = None
+
+        if not outbound_full and pole_departures and rail_navitia_area:
+            out_hints = await self.client.async_discover_direct_bus_routes(coord_uri, rail_navitia_area)
+        if enable_return and not return_full and station_bus_deps and rail_navitia_area:
+            ret_hints = await self.client.async_discover_direct_bus_routes(rail_navitia_area, coord_uri)
+
+        if out_hints or ret_hints:
+            outbound_full, return_full = classify_bus_stop_directions(
+                stop_cfg,
+                pole_departures,
+                station_bus_deps,
+                rail_cfg,
+                default_ride_minutes=default_ride,
+                confirmed_outbound_keys=out_hints,
+                confirmed_return_keys=ret_hints,
+                tz_name=DEFAULT_TIMEZONE,
+            )
+
+        # Graceful offline/unconfigured-station fallback
+        if not outbound_full and pole_departures and not station_bus_deps and not rail_navitia_area:
+            outbound_full = pole_departures
+
         cutoff = now - timedelta(seconds=60)
         includes = stop_cfg.get("include_destinations") or []
         excludes = stop_cfg.get("exclude_destinations") or []
         lines_filter = stop_cfg.get("lines_filter") or []
 
-        upcoming = []
-        for dep in all_deps:
-            dt = parse_navitia_datetime(dep.get("expectedTime"))
-            if not dt or dt < cutoff:
-                continue
-            if lines_filter and dep.get("lineCode") not in lines_filter:
-                continue
-            if not _matches_filter(dep.get("destination", ""), includes, excludes):
-                continue
-            upcoming.append(dep)
+        def _filter_upcoming(items: list[dict[str, Any]], apply_dest_filter: bool = True) -> list[dict[str, Any]]:
+            out = []
+            for dep in items:
+                dt = parse_navitia_datetime(dep.get("expectedTime"))
+                if not dt or dt < cutoff:
+                    continue
+                if lines_filter and dep.get("lineCode") not in lines_filter:
+                    continue
+                if apply_dest_filter and not _matches_filter(dep.get("destination", ""), includes, excludes):
+                    continue
+                out.append(dep)
+            return out
 
-        annotated, warnings = annotate_last_departures(
-            upcoming, last_map, now, DEFAULT_TIMEZONE, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
+        out_last_map = build_last_departure_map(outbound_full, DEFAULT_TIMEZONE)
+        out_upcoming = _filter_upcoming(outbound_full, apply_dest_filter=True)
+        out_annotated, out_warnings = annotate_last_departures(
+            out_upcoming, out_last_map, now, DEFAULT_TIMEZONE, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
         )
+
         walk_min = stop_cfg.get("walk_minutes")
-        enriched_deps = []
-        for dep in annotated[:6]:
+        out_enriched: list[dict[str, Any]] = []
+        for dep in out_annotated[:6]:
             if isinstance(walk_min, (int, float)) and walk_min > 0:
                 dep_dt = parse_navitia_datetime(dep.get("expectedTime"))
                 if dep_dt:
@@ -109,18 +169,77 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         "leaveHomeAt": leave_dt.isoformat(),
                         "reachableOnFoot": leave_dt >= now - timedelta(seconds=30),
                     }
-            enriched_deps.append(dep)
-        return {
+            out_enriched.append(dep)
+
+        out_line_map: dict[str, dict[str, str]] = {}
+        for d in outbound_full:
+            lc = str(d.get("lineCode") or "").strip()
+            if lc and lc.upper() not in out_line_map:
+                out_line_map[lc.upper()] = {
+                    "code": lc,
+                    "color": d.get("lineColor") or "#0055c8",
+                    "textColor": d.get("lineTextColor") or "#ffffff",
+                }
+        for lc in stop_cfg.get("lines") or []:
+            lc_s = str(lc).strip()
+            if lc_s and lc_s.upper() not in out_line_map and not outbound_full:
+                out_line_map[lc_s.upper()] = {"code": lc_s, "color": "#0055c8", "textColor": "#ffffff"}
+
+        outbound_stop = {
             "id": stop_cfg["id"],
+            "poleIds": pole_ids,
+            "name": stop_cfg["name"],
+            "mode": "bus",
+            "lat": stop_cfg.get("lat"),
+            "lon": stop_cfg.get("lon"),
+            "lines": [v["code"] for v in out_line_map.values()],
+            "availableLines": list(out_line_map.values()),
+            "walkMinutes": walk_min,
+            "rideMinutesToStation": stop_cfg.get("ride_minutes", default_ride),
+            "departures": out_enriched,
+            "lastDepartureWarnings": out_warnings,
+        }
+
+        ret_last_map = build_last_departure_map(return_full, DEFAULT_TIMEZONE)
+        ret_upcoming = _filter_upcoming(return_full, apply_dest_filter=False)
+        ret_annotated, ret_warnings = annotate_last_departures(
+            ret_upcoming, ret_last_map, now, DEFAULT_TIMEZONE, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
+        )
+        ret_enriched: list[dict[str, Any]] = []
+        for dep in ret_annotated[:6]:
+            arr_dt = parse_navitia_datetime(dep.get("arrivalTime"))
+            if arr_dt and isinstance(walk_min, (int, float)) and walk_min > 0:
+                dep = {
+                    **dep,
+                    "homeArrivalTime": (arr_dt + timedelta(minutes=int(round(walk_min)))).isoformat(),
+                }
+            ret_enriched.append(dep)
+
+        ret_line_map: dict[str, dict[str, str]] = {}
+        for d in return_full:
+            lc = str(d.get("lineCode") or "").strip()
+            if lc and lc.upper() not in ret_line_map:
+                ret_line_map[lc.upper()] = {
+                    "code": lc,
+                    "color": d.get("lineColor") or "#0055c8",
+                    "textColor": d.get("lineTextColor") or "#ffffff",
+                }
+
+        return_stop = {
+            "id": f"return-{stop_cfg['id']}",
+            "poleIds": pole_ids,
             "name": stop_cfg["name"],
             "mode": "bus",
             "lat": stop_cfg.get("lat"),
             "lon": stop_cfg.get("lon"),
             "walkMinutes": walk_min,
-            "rideMinutesToStation": stop_cfg.get("ride_minutes", DEFAULT_RIDE_MINUTES),
-            "departures": enriched_deps,
-            "lastDepartureWarnings": warnings,
+            "departures": ret_enriched,
+            "lines": [v["code"] for v in ret_line_map.values()],
+            "availableLines": list(ret_line_map.values()),
+            "lastDepartureWarnings": ret_warnings,
         }
+
+        return outbound_stop, return_stop
 
     async def _async_update_data(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
@@ -136,28 +255,44 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         rail_cfg: dict[str, Any] = self.entry.data.get(CONF_RAIL_STATION) or {}
         dest_cfg: dict[str, Any] = self.entry.data.get(CONF_DESTINATION_STATION) or {}
-        bus_cfgs: list[dict[str, Any]] = self.entry.data.get(CONF_BUS_STOPS) or []
+        bus_cfgs: list[dict[str, Any]] = merge_logical_bus_stops(
+            self.entry.data.get(CONF_BUS_STOPS) or []
+        )
 
-        # 1. Outbound bus stops (from 6h-cached stop_schedules)
-        outbound_buses = [await self._async_fetch_bus_stop(cfg, now) for cfg in bus_cfgs]
-
-        # 2. Outbound trains (2m SIRI Lite + 2h Navitia journey durations + 6h stop_schedules)
         rail_monitoring = rail_cfg.get("monitoring_ref", "")
         rail_navitia_area = rail_cfg.get("navitia_stop_area_id", "")
         dest_navitia_area = dest_cfg.get("id", "")
         dest_name = dest_cfg.get("name", "")
         dest_filter = [dest_name.split("(")[0].strip().split()[0]] if dest_name else []
 
+        # 1. Shared 6h-cached station stop_schedules (1 HTTP call powers both train last_map and station bus VJ matching)
+        train_last_map, station_train_sched_deps = (
+            await self.client.async_get_schedule_bundle(rail_navitia_area, is_area=True, mode="train")
+            if rail_navitia_area
+            else ({}, [])
+        )
+        _, station_bus_deps = (
+            await self.client.async_get_schedule_bundle(rail_navitia_area, is_area=True, mode="bus")
+            if rail_navitia_area
+            else ({}, [])
+        )
+
+        # 2. Logical bus stops (outbound station-bound + return home-bound)
+        outbound_buses: list[dict[str, Any]] = []
+        return_buses: list[dict[str, Any]] = []
+        for cfg in bus_cfgs:
+            out_b, ret_b = await self._async_fetch_logical_bus_stop(
+                cfg, station_bus_deps, rail_cfg, now, default_ride, enable_return
+            )
+            outbound_buses.append(out_b)
+            return_buses.append(ret_b)
+
+        # 3. Outbound trains (2m SIRI Lite + 2h Navitia journey durations)
         raw_trains = await self.client.async_get_siri_departures(
             rail_monitoring,
             mode="train",
             fallback_from_area=rail_navitia_area or None,
             fallback_to_area=dest_navitia_area or None,
-        )
-        train_last_map, _ = (
-            await self.client.async_get_schedule_bundle(rail_navitia_area, is_area=True, mode="train")
-            if rail_navitia_area
-            else ({}, [])
         )
         journey_ref = (
             await self.client.async_get_direct_journeys(
@@ -174,7 +309,6 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             if dest_filter and not _matches_filter(dep.get("destination", ""), dest_filter, []):
                 continue
-            # Enrich arrivalTime from Navitia journeys if not already set
             if not dep.get("arrivalTime") and journey_ref:
                 code = str(dep.get("lineCode") or "").upper()
                 sched_dt = parse_navitia_datetime(dep.get("scheduledTime") or dep.get("expectedTime"))
@@ -199,12 +333,26 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         annotated_trains, train_warnings = annotate_last_departures(
             upcoming_trains, train_last_map, now, DEFAULT_TIMEZONE, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
         )
+        out_train_lines: dict[str, dict[str, str]] = {}
+        for d in [*annotated_trains, *journey_ref, *station_train_sched_deps]:
+            if dest_filter and d in station_train_sched_deps and not _matches_filter(d.get("destination", ""), dest_filter, []):
+                continue
+            lc = str(d.get("lineCode") or "").strip()
+            if lc and lc.upper() not in out_train_lines:
+                out_train_lines[lc.upper()] = {
+                    "code": lc,
+                    "color": d.get("lineColor") or "#0055c8",
+                    "textColor": d.get("lineTextColor") or "#ffffff",
+                }
+
         outbound_train = {
             "id": rail_cfg.get("zda_id", "rail"),
             "name": rail_cfg.get("name", "Gare"),
             "mode": "train",
             "lat": rail_cfg.get("lat"),
             "lon": rail_cfg.get("lon"),
+            "lines": [v["code"] for v in out_train_lines.values()],
+            "availableLines": list(out_train_lines.values()),
             "destination": dest_name,
             "departures": annotated_trains[:6],
             "lastDepartureWarnings": train_warnings,
@@ -228,7 +376,7 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "rate_limits": dict(self.client.rate_limits),
         }
 
-        # 3. Return trips (if enabled & both stop_areas known)
+        # 4. Return trains + bus connection matching
         if enable_return and dest_navitia_area and rail_navitia_area:
             ret_journeys = await self.client.async_get_direct_journeys(
                 dest_navitia_area, rail_navitia_area, RETURN_TRAIN_TTL_SECONDS
@@ -239,55 +387,26 @@ class IdfmCommuteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if (dt := parse_navitia_datetime(t.get("expectedTime")))
                 and cutoff <= dt < service_end
             ]
+            ret_train_lines: dict[str, dict[str, str]] = {}
+            for d in ret_journeys:
+                lc = str(d.get("lineCode") or "").strip()
+                if lc and lc.upper() not in ret_train_lines:
+                    ret_train_lines[lc.upper()] = {
+                        "code": lc,
+                        "color": d.get("lineColor") or "#0055c8",
+                        "textColor": d.get("lineTextColor") or "#ffffff",
+                    }
+
             return_train = {
                 "id": f"return-{dest_navitia_area}",
-                "name": dest_name or "Paris",
+                "name": dest_name or "Gare",
                 "mode": "train",
+                "lines": [v["code"] for v in ret_train_lines.values()],
+                "availableLines": list(ret_train_lines.values()),
                 "destination": rail_cfg.get("name", "Gare"),
                 "departures": ret_upcoming[:6],
                 "lastDepartureWarnings": [],
             }
-            # Return buses share the station's stop_area schedule (0 extra poles needed!)
-            station_last_map, station_all_deps = await self.client.async_get_schedule_bundle(
-                rail_navitia_area, is_area=True, mode="bus"
-            )
-            return_buses = []
-            for cfg in bus_cfgs:
-                stop_lines = cfg.get("lines") or []
-                stop_upcoming = []
-                for dep in station_all_deps:
-                    dt = parse_navitia_datetime(dep.get("expectedTime"))
-                    if not dt or dt < cutoff:
-                        continue
-                    if stop_lines and dep.get("lineCode") not in stop_lines:
-                        continue
-                    ride_min = int(cfg.get("ride_minutes", default_ride))
-                    walk_min = cfg.get("walk_minutes")
-                    arr_dt = dt + timedelta(minutes=ride_min)
-                    item = {
-                        **dep,
-                        "arrivalTime": arr_dt.isoformat(),
-                        "durationMinutes": ride_min,
-                    }
-                    if isinstance(walk_min, (int, float)) and walk_min > 0:
-                        item["homeArrivalTime"] = (arr_dt + timedelta(minutes=int(round(walk_min)))).isoformat()
-                    stop_upcoming.append(item)
-                ann_ret, warn_ret = annotate_last_departures(
-                    stop_upcoming, station_last_map, now, DEFAULT_TIMEZONE, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
-                )
-                return_buses.append(
-                    {
-                        "id": f"return-{cfg['id']}",
-                        "name": cfg["name"],
-                        "mode": "bus",
-                        "lat": cfg.get("lat"),
-                        "lon": cfg.get("lon"),
-                        "walkMinutes": cfg.get("walk_minutes"),
-                        "departures": ann_ret[:6],
-                        "lastDepartureWarnings": warn_ret,
-                    }
-                )
-
             return_train, return_buses = annotate_return_connections(
                 return_train,
                 return_buses,

@@ -17,6 +17,7 @@ from .connections import (
     format_navitia_datetime,
     get_service_day_window,
     is_ter_train,
+    merge_logical_bus_stops,
     normalize_text,
     parse_navitia_datetime,
 )
@@ -28,6 +29,7 @@ from .const import (
     IDFM_PRIM_BASE,
     OVERNIGHT_MIN_TTL_SECONDS,
     RETURN_TRAIN_TTL_SECONDS,
+    ROUTE_DISCOVERY_TTL_SECONDS,
     TRAIN_JOURNEY_TTL_SECONDS,
     TRAIN_SIRI_TTL_SECONDS,
 )
@@ -179,10 +181,26 @@ def parse_siri_stop_monitoring(
     return visits
 
 
+def _detect_schedule_mode(sched: dict[str, Any], default_mode: str) -> str:
+    """Detect whether a Navitia stop_schedule row is 'bus', 'train', or unknown."""
+    info = sched.get("display_informations") or {}
+    raw = f"{info.get('physical_mode') or ''} {info.get('commercial_mode') or ''}".lower()
+    link_ids = " ".join(str(lk.get("id") or "") for lk in (sched.get("links") or []) if isinstance(lk, dict)).lower()
+    combined = f"{raw} {link_ids}"
+    if "bus" in combined or "coach" in combined:
+        return "bus"
+    if any(k in combined for k in ("train", "ter", "rer", "transilien", "rail", "rapidtransit")):
+        return "train"
+    if any(k in combined for k in ("metro", "tram")):
+        return "other"
+    return default_mode
+
+
 def parse_navitia_schedule_bundle(
     payload: dict[str, Any],
     tz_name: str = DEFAULT_TIMEZONE,
     mode: str = "bus",
+    pole_id_hint: str | None = None,
 ) -> tuple[dict[str, datetime], list[dict[str, Any]]]:
     """Parse Navitia stop_schedules into (last_departure_map, full_day_departures)."""
     last_map: dict[str, datetime] = {}
@@ -192,11 +210,25 @@ def parse_navitia_schedule_bundle(
         return last_map, departures
 
     for sched in schedules:
+        sched_mode = _detect_schedule_mode(sched, mode)
+        if mode in ("bus", "train") and sched_mode != mode:
+            continue
+
         info = sched.get("display_informations") or {}
+        route_obj = sched.get("route") or {}
+        route_id = route_obj.get("id")
+        route_dir = route_obj.get("direction") or {}
+        route_dest_area_id = (route_dir.get("stop_area") or {}).get("id") or (
+            route_dir.get("id") if str(route_dir.get("id") or "").startswith("stop_area:") else None
+        )
+        sp_obj = sched.get("stop_point") or {}
+        pole_id = extract_numeric_stop_id(sp_obj.get("id")) or pole_id_hint
+        stop_area_id = (sp_obj.get("stop_area") or {}).get("id")
+
         line_code = info.get("code") or info.get("label") or info.get("name") or ""
         destination = (
             info.get("direction")
-            or (sched.get("route") or {}).get("direction", {}).get("name")
+            or route_dir.get("name")
             or "Destination inconnue"
         )
         date_times = sched.get("date_times") or []
@@ -215,12 +247,24 @@ def parse_navitia_schedule_bundle(
             if latest is None or exp_dt > latest:
                 latest = exp_dt
 
+            vj_id = None
+            for lk in entry.get("links") or []:
+                if isinstance(lk, dict) and lk.get("type") == "vehicle_journey":
+                    vj_id = lk.get("id") or lk.get("value")
+                    break
+
             delay_min = max(0, int(round((exp_dt - (base_dt or exp_dt)).total_seconds() / 60.0)))
             departures.append(
                 {
-                    "id": f"sched-{line_code}-{exp_dt.isoformat()}-{destination}",
-                    "mode": mode,
-                    "headsign": info.get("headsign") if mode == "train" else None,
+                    "id": vj_id or f"sched-{line_code}-{exp_dt.isoformat()}-{destination}",
+                    "vjId": vj_id,
+                    "routeId": route_id,
+                    "routeDestAreaId": route_dest_area_id,
+                    "stopAreaId": stop_area_id,
+                    "poleId": pole_id,
+                    "mode": sched_mode,
+                    "commercialMode": info.get("commercial_mode"),
+                    "headsign": info.get("headsign") if sched_mode == "train" else None,
                     "lineCode": line_code,
                     "lineColor": f"#{color_raw}",
                     "lineTextColor": f"#{text_raw}",
@@ -325,8 +369,9 @@ class IdfmApiClient:
         self._line_meta: dict[str, dict[str, str]] = dict(DEFAULT_LINE_META)
         self._line_meta_fetched_at: float = 0.0
         self._siri_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
-        self._schedule_cache: dict[str, tuple[float, dict[str, datetime], list[dict[str, Any]]]] = {}
+        self._raw_schedule_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._journey_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._route_discovery_cache: dict[str, tuple[float, set[str]]] = {}
         self._in_flight: dict[str, asyncio.Future[Any]] = {}
         self.rate_limits: dict[str, Any] = {
             "siri_remaining": None,
@@ -424,7 +469,8 @@ class IdfmApiClient:
             if line_name and line_name not in grouped[num_id]["lines"]:
                 grouped[num_id]["lines"].append(line_name)
 
-        return sorted(grouped.values(), key=lambda s: (s["distance_m"], s["name"]))
+        ordered_poles = sorted(grouped.values(), key=lambda s: (s["distance_m"], s["name"]))
+        return merge_logical_bus_stops(ordered_poles)
 
     async def async_ensure_line_metadata(self, line_ids: list[str]) -> dict[str, dict[str, str]]:
         """Fetch official line names & hex colors from IDFM Open Data (free, 0 PRIM quota)."""
@@ -537,45 +583,114 @@ class IdfmApiClient:
         return fallback
 
     async def async_estimate_ride_minutes(
-        self, from_stop_point_id: str, to_stop_area_id: str, fallback: int = 10
+        self,
+        from_stop_point_id: str,
+        to_stop_area_id: str,
+        fallback: int = 10,
+        pole_ids: list[str] | None = None,
     ) -> int:
-        """Estimate bus ride duration once during config flow."""
-        url = (
-            f"{IDFM_PRIM_BASE}/v2/navitia/journeys"
-            f"?from={quote(from_stop_point_id)}&to={quote(to_stop_area_id)}&count=2"
-        )
+        """Estimate direct bus ride duration once during config flow across a stop's poles."""
+        candidates = [f"stop_point:IDFM:{pid}" for pid in (pole_ids or []) if pid] or [from_stop_point_id]
         headers = {"apikey": self._api_key, "Accept": "application/json"}
-        try:
-            async with self._session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as res:
-                self._record_rate_limit("navitia", res)
-                if res.status != 200:
-                    return fallback
-                data = await res.json()
-            for jr in data.get("journeys") or []:
-                for sec in jr.get("sections") or []:
-                    if sec.get("type") == "public_transport" and sec.get("duration"):
-                        return max(1, int(round(sec["duration"] / 60.0)))
-        except Exception:
-            pass
-        return fallback
+        best_min: int | None = None
+        for sp_uri in candidates[:3]:
+            url = (
+                f"{IDFM_PRIM_BASE}/v2/navitia/journeys"
+                f"?from={quote(sp_uri)}&to={quote(to_stop_area_id)}"
+                f"&direct_path=none&max_nb_transfers=0&count=3"
+            )
+            try:
+                async with self._session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as res:
+                    self._record_rate_limit("navitia", res)
+                    if res.status != 200:
+                        continue
+                    data = await res.json()
+                for jr in data.get("journeys") or []:
+                    pt_secs = [s for s in (jr.get("sections") or []) if s.get("type") == "public_transport"]
+                    if len(pt_secs) == 1 and pt_secs[0].get("duration"):
+                        mins = max(1, int(round(pt_secs[0]["duration"] / 60.0)))
+                        if best_min is None or mins < best_min:
+                            best_min = mins
+            except Exception:
+                continue
+        return best_min if best_min is not None else fallback
+
+    async def async_discover_direct_bus_routes(self, from_uri: str, to_uri: str) -> set[str]:
+        """Fallback 24h-cached direct bus route discovery via Navitia /journeys."""
+        if not from_uri or not to_uri:
+            return set()
+        cache_key = f"rdisc::{from_uri}::{to_uri}"
+        cached = self._route_discovery_cache.get(cache_key)
+        if cached and (self._now_ts() - cached[0]) < ROUTE_DISCOVERY_TTL_SECONDS:
+            return cached[1]
+        if self._is_blocked("navitia"):
+            return cached[1] if cached else set()
+
+        async def _fetch() -> set[str]:
+            now = datetime.now(timezone.utc)
+            service_start, _, _ = get_service_day_window(
+                now, self._tz_name, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
+            )
+            # Query at 08:00 service-day morning if overnight so daytime bus routes are always found
+            query_dt = max(now, service_start + timedelta(hours=4))
+            dt_str = format_navitia_datetime(query_dt, self._tz_name)
+            url = (
+                f"{IDFM_PRIM_BASE}/v2/navitia/journeys"
+                f"?from={quote(from_uri)}&to={quote(to_uri)}&datetime={dt_str}"
+                f"&direct_path=none&max_nb_transfers=0&max_walking_duration_to_pt=240&count=12"
+            )
+            headers = {"apikey": self._api_key, "Accept": "application/json"}
+            found: set[str] = set()
+            try:
+                async with self._session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as res:
+                    self._record_rate_limit("navitia", res)
+                    if res.status != 200:
+                        return cached[1] if cached else set()
+                    data = await res.json()
+                for jr in data.get("journeys") or []:
+                    pt_secs = [s for s in (jr.get("sections") or []) if s.get("type") == "public_transport"]
+                    if len(pt_secs) != 1:
+                        continue
+                    sec = pt_secs[0]
+                    info = sec.get("display_informations") or {}
+                    code = info.get("code") or info.get("label")
+                    direction = info.get("direction")
+                    if code and direction:
+                        found.add(direction_key(code, direction))
+                    for lk in sec.get("links") or []:
+                        if isinstance(lk, dict) and lk.get("type") == "route" and lk.get("id"):
+                            found.add(str(lk["id"]))
+                self._route_discovery_cache[cache_key] = (self._now_ts(), found)
+                return found
+            except Exception:
+                return cached[1] if cached else set()
+
+        return await self._coalesce(cache_key, _fetch)
 
     async def async_get_schedule_bundle(
-        self, stop_id: str, is_area: bool = False, mode: str = "bus"
+        self,
+        stop_id: str,
+        is_area: bool = False,
+        mode: str = "bus",
+        pole_id_hint: str | None = None,
     ) -> tuple[dict[str, datetime], list[dict[str, Any]]]:
-        """Fetch full-day stop_schedules (6h cache) returning (last_map, all_departures)."""
+        """Fetch full-day stop_schedules (6h shared raw cache) returning (last_map, all_departures)."""
         now = datetime.now(timezone.utc)
         _, service_end, service_date_key = get_service_day_window(
             now, self._tz_name, DEFAULT_SERVICE_DAY_CUTOFF_HOUR
         )
-        cache_key = f"sched::{stop_id}::{service_date_key}"
-        cached = self._schedule_cache.get(cache_key)
-        if cached and (self._now_ts() - cached[0]) < BUS_SCHEDULE_TTL_SECONDS:
-            return cached[1], cached[2]
+        raw_key = f"sched_raw::{stop_id}::{service_date_key}"
+        hint = pole_id_hint or (None if (is_area or stop_id.startswith("stop_area:")) else extract_numeric_stop_id(stop_id))
+        cached_raw = self._raw_schedule_cache.get(raw_key)
+        if cached_raw and (self._now_ts() - cached_raw[0]) < BUS_SCHEDULE_TTL_SECONDS:
+            return parse_navitia_schedule_bundle(cached_raw[1], self._tz_name, mode, hint)
 
         if self._is_blocked("navitia"):
-            return (cached[1], cached[2]) if cached else ({}, [])
+            if cached_raw:
+                return parse_navitia_schedule_bundle(cached_raw[1], self._tz_name, mode, hint)
+            return ({}, [])
 
-        async def _fetch() -> tuple[dict[str, datetime], list[dict[str, Any]]]:
+        async def _fetch_raw() -> dict[str, Any] | None:
             from_dt = format_navitia_datetime(now, self._tz_name)
             duration_sec = max(3600, int((service_end - now).total_seconds()))
             resource = (
@@ -592,15 +707,17 @@ class IdfmApiClient:
                 async with self._session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=12)) as res:
                     self._record_rate_limit("navitia", res)
                     if res.status != 200:
-                        return (cached[1], cached[2]) if cached else ({}, [])
+                        return cached_raw[1] if cached_raw else None
                     payload = await res.json()
-                last_map, deps = parse_navitia_schedule_bundle(payload, self._tz_name, mode)
-                self._schedule_cache[cache_key] = (self._now_ts(), last_map, deps)
-                return last_map, deps
+                self._raw_schedule_cache[raw_key] = (self._now_ts(), payload)
+                return payload
             except Exception:
-                return (cached[1], cached[2]) if cached else ({}, [])
+                return cached_raw[1] if cached_raw else None
 
-        return await self._coalesce(cache_key, _fetch)
+        payload = await self._coalesce(raw_key, _fetch_raw)
+        if not payload:
+            return ({}, [])
+        return parse_navitia_schedule_bundle(payload, self._tz_name, mode, hint)
 
     async def async_get_siri_departures(
         self,

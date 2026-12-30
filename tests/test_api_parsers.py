@@ -106,5 +106,41 @@ class TestApiParsers(unittest.TestCase):
         self.assertEqual(trips[0]["durationMinutes"], 32)
 
 
+    def test_multimodal_schedule_bundle_separates_bus_and_train(self) -> None:
+        payload = {
+            "stop_schedules": [
+                {
+                    "display_informations": {"code": "204", "commercial_mode": "Bus", "direction": "Gare Centrale"},
+                    "route": {"id": "route:bus:204", "direction": {"stop_area": {"id": "stop_area:IDFM:99999"}}},
+                    "date_times": [
+                        {
+                            "date_time": "20261230T080600",
+                            "links": [{"type": "vehicle_journey", "id": "vj:bus:1"}],
+                        }
+                    ],
+                },
+                {
+                    "display_informations": {"code": "F", "commercial_mode": "Train", "direction": "Gare Principale"},
+                    "route": {"id": "route:train:F"},
+                    "date_times": [
+                        {
+                            "date_time": "20261230T082100",
+                            "links": [{"type": "vehicle_journey", "id": "vj:train:1"}],
+                        }
+                    ],
+                },
+            ]
+        }
+        _, bus_deps = api.parse_navitia_schedule_bundle(payload, mode="bus", pole_id_hint="1001")
+        _, train_deps = api.parse_navitia_schedule_bundle(payload, mode="train")
+        self.assertEqual(len(bus_deps), 1)
+        self.assertEqual(bus_deps[0]["lineCode"], "204")
+        self.assertEqual(bus_deps[0]["vjId"], "vj:bus:1")
+        self.assertEqual(bus_deps[0]["poleId"], "1001")
+        self.assertEqual(bus_deps[0]["routeDestAreaId"], "stop_area:IDFM:99999")
+        self.assertEqual(len(train_deps), 1)
+        self.assertEqual(train_deps[0]["lineCode"], "F")
+
+
 if __name__ == "__main__":
     unittest.main()

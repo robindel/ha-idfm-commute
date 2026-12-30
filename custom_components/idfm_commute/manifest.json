@@ -1,13 +1,20 @@
 {
   "domain": "idfm_commute",
   "name": "IDFM Commute",
+  "after_dependencies": [
+    "lovelace"
+  ],
   "codeowners": [
     "@robindel"
   ],
   "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http"
+  ],
   "documentation": "https://github.com/robindel/ha-idfm-commute",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/robindel/ha-idfm-commute/issues",
   "requirements": [],
-  "version": "0.1.4"
+  "version": "0.2.0"
 }

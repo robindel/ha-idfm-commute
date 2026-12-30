@@ -174,7 +174,10 @@ class IdfmCommuteConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             for b in self._selected_buses:
                 ride = (
                     await client.async_estimate_ride_minutes(
-                        f"stop_point:IDFM:{b['id']}", navitia_rail_id, DEFAULT_RIDE_MINUTES
+                        f"stop_point:IDFM:{b['id']}",
+                        navitia_rail_id,
+                        DEFAULT_RIDE_MINUTES,
+                        pole_ids=b.get("pole_ids"),
                     )
                     if navitia_rail_id
                     else DEFAULT_RIDE_MINUTES

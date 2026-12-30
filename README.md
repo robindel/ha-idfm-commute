@@ -29,7 +29,7 @@
 - **Last departure of the day (`DERNIER`)**: respects the French `04:00` service-day boundary in `Europe/Paris`.
 - **Opt-in Home Assistant Zones**: optionally creates `Arrêt <name>` and `Gare de <name>` zones for location-based automations.
 - **Quota-safe by design**: stays well under IDFM PRIM's 1,000/day SIRI Lite & 1,000/day Navitia quotas 24/7 (6h `stop_schedules` cache for buses, 2m SIRI Lite + 15m overnight backoff + `429` fallback for trains, plus an **IDFM PRIM Quota** diagnostic sensor).
-- **Bundled auto-discovering Lovelace card**: served at `/idfm_commute/idfm-commute-card.js`, reads directly from your HA entities over native HTTPS WebSocket (works in the Companion App with zero extra setup).
+- **Auto-registered Lovelace card**: automatically serves and registers `/idfm_commute/idfm-commute-card.js` in Home Assistant's frontend & Lovelace resources — no manual Dashboard Resource setup needed.
 
 ## Installation (HACS)
 
@@ -37,13 +37,14 @@
 2. Add `https://github.com/robindel/ha-idfm-commute` with category **Integration**, then click **Download**.
 3. **Restart Home Assistant**.
 4. Go to **Settings → Devices & services → Add integration → IDFM Commute** and follow the 3-step wizard (you only need a free API key from [PRIM Île-de-France Mobilités](https://prim.iledefrance-mobilites.fr)).
-5. Register the bundled card in **Settings → Dashboards → Resources**:
-   - **URL**: `/idfm_commute/idfm-commute-card.js`
-   - **Type**: `JavaScript Module`
-6. Add the card to any dashboard (auto-discovers your configured sensors):
+5. Add the auto-registered **IDFM Commute** card from the visual card picker (includes a **visual editor** to choose **Aller / Retour**, toggle individual **bus & train lines**, and filter to **connecting trips only**), or via YAML:
 ```yaml
 type: custom:idfm-commute-card
-direction: outbound   # or "return"
+direction: outbound      # or "return"
+only_connecting: false   # optional: true to only show connecting trips
+# lines:                 # optional: omit to show all lines
+#   - "204"
+#   - "F"
 ```
 
 ## Exposed Sensors & Attributes

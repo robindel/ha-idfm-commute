@@ -90,5 +90,40 @@ class TestConnections(unittest.TestCase):
         self.assertEqual(len(train["busConnections"]), 2)
 
 
+    def test_merge_logical_bus_stops_combines_opposite_poles(self) -> None:
+        poles = [
+            {"id": "1001", "name": "Arrêt Alpha", "commune": "VilleTest", "lat": 48.7001, "lon": 2.1001, "distance_m": 150, "lines": ["204"]},
+            {"id": "1002", "name": "Arrêt Alpha", "commune": "VilleTest", "lat": 48.7002, "lon": 2.1002, "distance_m": 135, "lines": ["204", "Soir"]},
+            {"id": "2001", "name": "Arrêt Beta", "commune": "VilleTest", "lat": 48.7050, "lon": 2.1080, "distance_m": 320, "lines": ["312"]},
+        ]
+        merged = connections.merge_logical_bus_stops(poles)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0]["id"], "1001")
+        self.assertEqual(merged[0]["pole_ids"], ["1001", "1002"])
+        self.assertEqual(merged[0]["distance_m"], 135)
+        self.assertEqual(merged[0]["lines"], ["204", "Soir"])
+
+    def test_classify_bus_stop_directions_filters_through_and_terminus_poles(self) -> None:
+        stop_cfg = {"id": "1001", "pole_ids": ["1001", "1002"], "name": "Arrêt Alpha", "lines": ["204", "312"], "ride_minutes": 10}
+        rail_cfg = {"name": "Gare Centrale", "commune": "VilleTest", "navitia_stop_area_id": "stop_area:IDFM:99999"}
+        # Pole 1001: Line 204 going toward station (vj-out reaches station 9 min later) + Line 312 terminating at Gare Centrale
+        # Pole 1002: Line 204 going away from station (vj-ret left station 8 min earlier) + tangent Line 999 never visiting station
+        pole_deps = [
+            {"id": "p1", "vjId": "vj-out", "poleId": "1001", "routeId": "r-204-to-north", "lineCode": "204", "destination": "Lycée Nord (VilleTest)", "expectedTime": "2026-12-30T08:06:00+01:00"},
+            {"id": "p2", "vjId": "vj-term", "poleId": "1001", "routeId": "r-312-to-gare", "routeDestAreaId": "stop_area:IDFM:99999", "lineCode": "312", "destination": "Gare Centrale - Sud (VilleTest)", "expectedTime": "2026-12-30T08:12:00+01:00"},
+            {"id": "p3", "vjId": "vj-ret", "poleId": "1002", "routeId": "r-204-to-west", "lineCode": "204", "destination": "Quartier Ouest (VilleTest)", "expectedTime": "2026-12-30T08:18:00+01:00"},
+            {"id": "p4", "vjId": "vj-tang", "poleId": "1002", "routeId": "r-999", "lineCode": "999", "destination": "Autre Ville", "expectedTime": "2026-12-30T08:20:00+01:00"},
+        ]
+        station_bus_deps = [
+            {"id": "s1", "vjId": "vj-out", "routeId": "r-204-to-north", "lineCode": "204", "destination": "Lycée Nord (VilleTest)", "expectedTime": "2026-12-30T08:15:00+01:00"},
+            {"id": "s2", "vjId": "vj-ret", "routeId": "r-204-to-west", "lineCode": "204", "destination": "Quartier Ouest (VilleTest)", "expectedTime": "2026-12-30T08:10:00+01:00"},
+        ]
+        outbound, ret = connections.classify_bus_stop_directions(stop_cfg, pole_deps, station_bus_deps, rail_cfg)
+        self.assertEqual([d["vjId"] for d in outbound], ["vj-out", "vj-term"])
+        self.assertEqual(outbound[0]["durationMinutes"], 9)
+        self.assertEqual([d["vjId"] for d in ret], ["vj-ret"])
+        self.assertEqual(ret[0]["durationMinutes"], 8)
+
+
 if __name__ == "__main__":
     unittest.main()
